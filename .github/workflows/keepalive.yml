@@ -1,0 +1,20 @@
+name: Mantener activo Supabase
+
+on:
+  schedule:
+    - cron: '17 14 * * *'   # todos los dias (14:17 UTC)
+  workflow_dispatch:         # permite correrlo a mano desde la pestaña Actions
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Consulta ligera a la base de datos
+        run: |
+          code=$(curl -s -o /dev/null -w "%{http_code}" -X POST \
+            "https://ukrkacxhovhadgtblfjv.supabase.co/rest/v1/rpc/login_bloqueado" \
+            -H "apikey: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InVrcmthY3hob3ZoYWRndGJsZmp2Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODkyMTU4NDYsImV4cCI6MjEwNDc5MTg0Nn0.XsA7IW--Me5X-jC8io0Hh9E9UqwvNMNIrfqflhk9rEg" \
+            -H "Content-Type: application/json" \
+            -d '{"p_email":"keepalive@example.com"}')
+          echo "Respuesta HTTP: $code"
+          test "$code" = "200"
