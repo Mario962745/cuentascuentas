@@ -642,6 +642,8 @@ function canEdit(cat){ return state.isAdmin || !!(state.permisos[cat] && state.p
    UTIL
 ========================================================= */
 function el(html){ const t=document.createElement('template'); t.innerHTML=html.trim(); return t.content.firstChild; }
+async function bitInsert(row){ try{ const r = await sb.from('bitacora').insert(row); if(r && r.error) console.warn('Bitácora no registró la acción:', r.error.message); }catch(e){ console.warn('Bitácora no registró la acción:', e && e.message); } }
+function cleanId(s,max){ return String(s==null?'':s).replace(/[^A-Za-z0-9._\- ]/g,'').trim().slice(0,max||25); }
 function esc(s){ return String(s==null?'':s).replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
 function fmtDate(iso){
   if(!iso) return '—';
@@ -1097,7 +1099,7 @@ async function mfaGate(session, event){
       document.getElementById('mfaQr').src = en.totp.qr_code;
       document.getElementById('mfaSecret').textContent = en.totp.secret;
       await mfaAsk(en.id);
-      try{ await sb.from('bitacora').insert({usuario_id:session.user.id, usuario_email:session.user.email||'', accion:'mfa_alta', modulo:'sesion', descripcion:'Doble verificación activada para '+(session.user.email||'')}); }catch(e){}
+      try{ await bitInsert({usuario_id:session.user.id, usuario_email:session.user.email||'', accion:'mfa_alta', modulo:'sesion', descripcion:'Doble verificación activada para '+(session.user.email||'')}); }catch(e){}
     }
     state.mfaOk = true; state._mfaChecking = false;
     const gs = await sb.auth.getSession();
@@ -1122,7 +1124,7 @@ function idleStop(){
 async function idleLogout(){
   idleStop();
   try{
-    if(state.session) await sb.from('bitacora').insert({usuario_id:state.session.user.id, usuario_email:state.session.user.email||'', accion:'inactividad', modulo:'sesion', descripcion:'Sesión cerrada por inactividad'});
+    if(state.session) await bitInsert({usuario_id:state.session.user.id, usuario_email:state.session.user.email||'', accion:'inactividad', modulo:'sesion', descripcion:'Sesión cerrada por inactividad'});
   }catch(e){}
   try{ sessionStorage.setItem('ledger_msg','Tu sesión se cerró por inactividad. Inicia sesión de nuevo.'); }catch(e){}
   try{ await sb.auth.signOut(); }catch(e){}
@@ -1154,7 +1156,7 @@ function enterApp(session, event){
   if(event==='SIGNED_IN'){
     (async()=>{
       try{
-        await sb.from('bitacora').insert({
+        await bitInsert({
           usuario_id: session.user.id, usuario_email: session.user.email||'',
           accion:'login', modulo:'sesion', descripcion:'Inicio de sesión de '+(session.user.email||'')
         });
@@ -1798,7 +1800,7 @@ function sheetAOA(columns, rows){
   const body = rows.map(r=> columns.map(c=> c.plain ? c.plain(r) : (c.render ? stripHtml(c.render(r)) : (r[c.key]==null?'':r[c.key])) ));
   return [header, ...body];
 }
-function stripHtml(html){ const d = document.createElement('div'); d.innerHTML = html; return d.textContent||''; }
+function stripHtml(html){ try{ return new DOMParser().parseFromString(String(html==null?'':html),'text/html').body.textContent||''; }catch(e){ return String(html||'').replace(/<[^>]*>/g,''); } }
 
 function marcaExportacionTexto(){
   const email = (state.session && state.session.user && state.session.user.email) || '—';
@@ -2316,15 +2318,15 @@ function renderDocumentos(){
 
   const docCols = [
     {key:'tipoRelacion', label:'Relación', render:d=>relacionChip(d.tipoRelacion)},
-    {key:'tipo', label:'Tipo', render:d=>TIPO_COMPROBANTE[d.tipo]||d.tipo||''},
-    {key:'serieFolio', label:'Serie-Folio', render:d=>(d.serie||'')+(d.serie?'-':'')+(d.folio||''), sortValue:d=>(d.serie||'')+'-'+(d.folio||'')},
+    {key:'tipo', label:'Tipo', render:d=>esc(TIPO_COMPROBANTE[d.tipo]||d.tipo||'')},
+    {key:'serieFolio', label:'Serie-Folio', render:d=>esc(d.serie||'')+(d.serie?'-':'')+esc(d.folio||''), sortValue:d=>(d.serie||'')+'-'+(d.folio||'')},
     {key:'ordenCompra', label:'Orden de compra'},
     {key:'proyectoNombre', label:'Proyecto', render:d=>esc(d.proyectoNombre||'—')},
     {key:'conceptos', label:'Conceptos'},
     {key:'fecha', label:'Fecha CFDI', dateFilter:true, render:d=>fmtDate(d.fecha?String(d.fecha).slice(0,10):''), sortValue:d=>d.fecha||''},
     {key:'nombre', label:'Contraparte'},
     {key:'rfc', label:'RFC'},
-    {key:'metodoForma', label:'Método/Forma', render:d=>(d.metodoPago||'')+' / '+(d.formaPago||'')},
+    {key:'metodoForma', label:'Método/Forma', render:d=>esc(d.metodoPago||'')+' / '+esc(d.formaPago||'')},
     {key:'usoCFDI', label:'Uso CFDI'},
     {key:'fechaIngreso', label:'Ingreso', dateFilter:true, render:d=>fmtDate(d.fechaIngreso), sortValue:d=>d.fechaIngreso||''},
     {key:'fechaVencimiento', label:'Vencimiento', dateFilter:true, render:d=>fmtDate(d.fechaVencimiento), sortValue:d=>d.fechaVencimiento||''},
@@ -2879,9 +2881,9 @@ function parseCfdiText(xmlText){
     }
   }
   return {
-    uuid, tipo: attr(comprobante,'TipoDeComprobante'), fecha,
-    metodoPago: attr(comprobante,'MetodoPago'), formaPago: attr(comprobante,'FormaPago'),
-    serie: attr(comprobante,'Serie'), folio: attr(comprobante,'Folio'), total: attr(comprobante,'Total'),
+    uuid, tipo: cleanId(attr(comprobante,'TipoDeComprobante'),5), fecha,
+    metodoPago: cleanId(attr(comprobante,'MetodoPago'),5), formaPago: cleanId(attr(comprobante,'FormaPago'),5),
+    serie: cleanId(attr(comprobante,'Serie')), folio: cleanId(attr(comprobante,'Folio')), total: attr(comprobante,'Total'),
     moneda, tipoCambio,
     usoCFDI: attr(receptor,'UsoCFDI'), lugarExpedicion: attr(comprobante,'LugarExpedicion'), conceptos,
     emisorRfc: attr(emisor,'Rfc').toUpperCase(), emisorNombre: attr(emisor,'Nombre'),
@@ -3072,7 +3074,7 @@ async function handleXmlFiles(fileList, summaryEl){
   statusHide();
 
   try{
-    await sb.from('bitacora').insert({
+    await bitInsert({
       usuario_id: state.session.user.id, usuario_email: state.session.user.email||'',
       accion:'carga_masiva', modulo:'documentos',
       descripcion: 'Cargó '+files.length+' archivo(s) XML: '+ok+' nuevo(s), '+actualizados+' actualizado(s)'+(nominaNuevos?', '+nominaNuevos+' colaborador(es) dado(s) de alta desde nómina':'')+(err||nominaErr?', '+(err+nominaErr)+' con error':'')+'.'
@@ -3502,7 +3504,7 @@ async function respaldarDatos(btn){
     hojas.forEach(([t, ws])=>XLSX.utils.book_append_sheet(wb, ws, t.slice(0,31)));
     XLSX.writeFile(wb, 'respaldo_ledger_'+todayISO()+'.xlsx');
     try{ localStorage.setItem('ledger_ultimo_respaldo', new Date().toLocaleString('es-MX')); }catch(e){}
-    try{ await sb.from('bitacora').insert({usuario_id:state.session.user.id, usuario_email:state.session.user.email||'', accion:'respaldo', modulo:'sesion', descripcion:'Respaldo de datos descargado ('+tablas.length+' tablas)'}); }catch(e){}
+    try{ await bitInsert({usuario_id:state.session.user.id, usuario_email:state.session.user.email||'', accion:'respaldo', modulo:'sesion', descripcion:'Respaldo de datos descargado ('+tablas.length+' tablas)'}); }catch(e){}
     statusUpdate(1,1,'Respaldo listo'); statusHide();
     toast('Respaldo descargado.');
   }catch(e){
@@ -4113,7 +4115,7 @@ function renderViaticoCrear(){
     if(!proveedor.value.trim() && !total.value){ toast('Captura al menos el proveedor o el total.', true); }
     if(fecha.value) state.lastPickedDate = fecha.value;
     draft.items.push({
-      origen:'manual', fecha: fecha.value||todayISO(), serie: serie.value.trim(), folio:'',
+      origen:'manual', fecha: fecha.value||todayISO(), serie: cleanId(serie.value), folio:'',
       uuid:'', proveedorNombre: proveedor.value.trim(), proveedorRfc:'', concepto: concepto.value.trim(),
       total: Number(total.value)||0, totalPagar: Number(total.value)||0, moneda:'MXN', tipoCambio:1
     });
@@ -5183,18 +5185,18 @@ async function openViaticoDetail(v){
 
   const esNomina = v.tipo==='nomina';
   const itemCols = esNomina ? [
-    {label:'Colaborador', render:it=>it.colaborador_nombre||it.proveedor_nombre||'—'},
+    {label:'Colaborador', render:it=>esc(it.colaborador_nombre||it.proveedor_nombre||'—')},
     {label:'Origen', render:it=>it.colaborador_id?'Registrado':'Sin registro'},
-    {label:'Banco / cuenta / CLABE', render:it=>(it.colaborador_banco||'—')+(it.colaborador_cuenta?' · '+it.colaborador_cuenta:'')+(it.colaborador_clabe?' · CLABE '+it.colaborador_clabe:'')},
-    {label:'Concepto', render:it=>it.concepto||'—'},
+    {label:'Banco / cuenta / CLABE', render:it=>esc((it.colaborador_banco||'—')+(it.colaborador_cuenta?' · '+it.colaborador_cuenta:'')+(it.colaborador_clabe?' · CLABE '+it.colaborador_clabe:''))},
+    {label:'Concepto', render:it=>esc(it.concepto||'—')},
     {label:'Importe', render:it=>fmtMoney(it.total_pagar!=null?it.total_pagar:it.total)},
   ] : [
     {label:'Origen', render:it=>it.origen==='xml'?'XML':'Sin factura'},
     {label:'Fecha', render:it=>fmtDate(it.fecha)},
-    {label:'UUID / Serie-Folio', render:it=>it.uuid||((it.serie||'')+(it.serie?'-':'')+(it.folio||''))},
-    {label:'Proveedor', render:it=>it.proveedor_nombre||'—'},
-    {label:'Concepto', render:it=>it.concepto||'—'},
-    {label:'Moneda', render:it=>it.moneda||'MXN'},
+    {label:'UUID / Serie-Folio', render:it=>esc(it.uuid||((it.serie||'')+(it.serie?'-':'')+(it.folio||'')))},
+    {label:'Proveedor', render:it=>esc(it.proveedor_nombre||'—')},
+    {label:'Concepto', render:it=>esc(it.concepto||'—')},
+    {label:'Moneda', render:it=>esc(it.moneda||'MXN')},
     {label:'Importe del XML / gasto', render:it=>(it.moneda==='USD'?fmtUSD(it.total):fmtMoney(it.total))},
     {label:'Tipo de cambio', render:it=>it.moneda==='USD'?(Number(it.tipo_cambio)||1):'—'},
     {label:'Importe a pagar', render:it=>{
@@ -5464,7 +5466,7 @@ function renderProgramacionPagos(){
     {key:'fecha_creacion', label:'Creado', dateFilter:true, render:p=>fmtDateDMY(p.fecha_creacion), sortValue:p=>p.fecha_creacion||''},
     {key:'fecha_programada', label:'Programado', dateFilter:true, render:p=>fmtDateDMY(p.fecha_programada), sortValue:p=>p.fecha_programada||''},
     {key:'contraparte_nombre', label:'Contraparte'},
-    {key:'banco_nombre', label:'Banco', render:p=>(p.banco_nombre||'—')+(p.banco_cuenta?' · '+p.banco_cuenta:'')},
+    {key:'banco_nombre', label:'Banco', render:p=>esc((p.banco_nombre||'—')+(p.banco_cuenta?' · '+p.banco_cuenta:''))},
     {key:'moneda', label:'Moneda', render:p=>{ const b=state.data.bancos.find(x=>x.id===p.banco_id); return b?(b.moneda||'MXN'):'MXN'; }},
     {key:'total', label:'Total', render:p=>{ const b=state.data.bancos.find(x=>x.id===p.banco_id); return (b&&b.moneda==='USD') ? fmtUSD(p.total) : fmtMoney(p.total); }, sortValue:p=>Number(p.total)||0},
   ];
@@ -5576,7 +5578,7 @@ function renderProgramacionPagos(){
         tdSel.appendChild(chk);
         tr.appendChild(tdSel);
       }
-      cols.forEach(c=>{ const td=document.createElement('td'); td.innerHTML = c.render?c.render(p):(p[c.key]||'—'); tr.appendChild(td); });
+      cols.forEach(c=>{ const td=document.createElement('td'); td.innerHTML = c.render?c.render(p):esc(p[c.key]||'—'); tr.appendChild(td); });
       if(editable){
         const td = document.createElement('td');
         const actions = el(`<div class="cell-actions"></div>`);
@@ -5821,7 +5823,7 @@ function renderPcCrear(tipo){
     const bancoVal = sfBancoInput.value.trim(), cuentaVal = numCuentaInput.value.trim(), clabeVal = clabeInput.value.trim();
     if(fecha.value) state.lastPickedDate = fecha.value;
     draft.items.push({
-      origen:'manual', fecha: fecha.value||todayISO(), serie: serie.value.trim(), folio:'', uuid:'',
+      origen:'manual', fecha: fecha.value||todayISO(), serie: cleanId(serie.value), folio:'', uuid:'',
       contraparteNombre: nombreCp.value.trim(), contraparteRfc: sfSelectedRfc, contrapartePrestamistaId: sfSelectedPrestamistaId, concepto: concepto.value.trim(),
       total: Number(total.value)||0, totalPagar: Number(total.value)||0,
       banco: bancoVal, numCuenta: cuentaVal, clabe: clabeVal, moneda:'MXN', tipoCambio:1
@@ -6308,7 +6310,7 @@ function renderTesoreria(){
       ? {key:'fecha_ejec', label:'Fecha de pago/cobro', dateFilter:true, render:m=>fmtDateDMY(m.fecha_ejec), sortValue:m=>m.fecha_ejec||''}
       : {key:'fecha_programada', label:'Programado', dateFilter:true, render:m=>fmtDateDMY(m.fecha_programada), sortValue:m=>m.fecha_programada||''},
     {key:'contraparte', label:'Contraparte'},
-    {key:'banco', label:'Banco', render:m=>(m.banco||'—')+(m.cuenta?' · '+m.cuenta:'')},
+    {key:'banco', label:'Banco', render:m=>esc((m.banco||'—')+(m.cuenta?' · '+m.cuenta:''))},
     {key:'total', label:'Total', render:m=>m.moneda==='USD'?fmtUSD(m.total):fmtMoney(m.total), sortValue:m=>Number(m.total)||0},
     {key:'estado', label:'Estado', render:m=>`<span class="chip ${m.estado==='Ejecutado'?'chip-pagado':'chip-pend'}">${esc(m.estado)}</span>`},
   ];
@@ -6652,11 +6654,11 @@ async function openPagoCobroDetail(p){
   const itemCols = [
     {label:'Origen', render:it=>it.origen==='xml'?'XML':'Sin factura'},
     {label:'Fecha', render:it=>fmtDate(it.fecha)},
-    {label:'UUID / Serie-Folio', render:it=>it.uuid||((it.serie||'')+(it.serie?'-':'')+(it.folio||''))},
-    {label: esCobro?'Cliente':'Proveedor', render:it=>it.contraparte_nombre||'—'},
-    {label:'Banco / cuenta del '+(esCobro?'cliente':'proveedor'), render:it=>contraparteBancoInfo(it)},
-    {label:'Concepto', render:it=>it.concepto||'—'},
-    {label:'Moneda', render:it=>it.moneda||'MXN'},
+    {label:'UUID / Serie-Folio', render:it=>esc(it.uuid||((it.serie||'')+(it.serie?'-':'')+(it.folio||'')))},
+    {label: esCobro?'Cliente':'Proveedor', render:it=>esc(it.contraparte_nombre||'—')},
+    {label:'Banco / cuenta del '+(esCobro?'cliente':'proveedor'), render:it=>esc(contraparteBancoInfo(it))},
+    {label:'Concepto', render:it=>esc(it.concepto||'—')},
+    {label:'Moneda', render:it=>esc(it.moneda||'MXN')},
     {label:'Importe factura/gasto', render:it=>(it.moneda==='USD'?fmtUSD(it.total):fmtMoney(it.total))},
     {label:'Tipo de cambio', render:it=>it.moneda==='USD'?(Number(it.tipo_cambio)||1):'—'},
     {label:'Importe a '+(esCobro?'cobrar':'pagar'), render:it=>{
@@ -7135,7 +7137,7 @@ function renderReporteVencimientos(){
     {key:'tipoRelacion', label:'Relación', render:d=>relacionChip(d.tipoRelacion)},
     {key:'nombre', label:'Contraparte'},
     {key:'rfc', label:'RFC'},
-    {key:'serieFolio', label:'Serie-Folio', render:d=>(d.serie||'')+(d.serie?'-':'')+(d.folio||'')},
+    {key:'serieFolio', label:'Serie-Folio', render:d=>esc(d.serie||'')+(d.serie?'-':'')+esc(d.folio||'')},
     {key:'fechaVencimiento', label:'Vence', dateFilter:true, render:d=>fmtDate(d.fechaVencimiento), sortValue:d=>d.fechaVencimiento||''},
     {key:'total', label:'Total', render:d=>fmtMoney(d.total), sortValue:d=>Number(d.total)||0},
     {key:'estado', label:'Estado'},
@@ -7181,7 +7183,7 @@ function renderReporteVencimientos(){
     }else{
       info.pageRows.forEach(d=>{
         const tr = el('<tr></tr>');
-        cols.forEach(c=>{ const td=document.createElement('td'); if(c.key==='rfc'||c.key==='serieFolio') td.className='mono'; td.innerHTML = c.render?c.render(d):(d[c.key]||'—'); tr.appendChild(td); });
+        cols.forEach(c=>{ const td=document.createElement('td'); if(c.key==='rfc'||c.key==='serieFolio') td.className='mono'; td.innerHTML = c.render?c.render(d):esc(d[c.key]||'—'); tr.appendChild(td); });
         tbody.appendChild(tr);
       });
     }
@@ -7272,7 +7274,7 @@ function renderReporteAdeudos(tipoRelacion, soloPagados){
       return;
     }
     const docCols = [
-      {key:'serieFolio', label:'Serie-Folio', mono:true, render:d=>(d.serie||'')+(d.serie?'-':'')+(d.folio||'')},
+      {key:'serieFolio', label:'Serie-Folio', mono:true, render:d=>esc(d.serie||'')+(d.serie?'-':'')+esc(d.folio||'')},
       {key:'fecha', label:'Fecha', render:d=>fmtDate(d.fecha?String(d.fecha).slice(0,10):'')},
       {key:'fechaVencimiento', label:'Vence', render:d=>fmtDate(d.fechaVencimiento)},
       {key:'total', label:'Total', render:d=>fmtMoney(d.total)},
