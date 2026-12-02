@@ -232,6 +232,7 @@
     <div id="authMsg"></div>
     <div class="field"><label>Correo electrónico</label><input type="email" id="authEmail" autocomplete="username"></div>
     <div class="field"><label>Contraseña</label><input type="password" id="authPassword" autocomplete="current-password"></div>
+    <div id="cfTurnstile" style="margin:6px 0 10px;"></div>
     <button class="btn btn-primary btn-block" id="authSubmit">Entrar</button>
     <div class="hint" id="authHint" style="margin-top:12px;">Las cuentas nuevas las crea el administrador desde el panel de Supabase (Authentication → Users → Add user). Una vez creada, aquí se inicia sesión con ese correo y contraseña, y el administrador le asigna sus permisos por catálogo en "Usuarios y permisos".</div>
   </div>
@@ -1012,6 +1013,34 @@ function columnsToggleButton(storeKey, allCols, onChange){
 /* =========================================================
    AUTH
 ========================================================= */
+/* CAPTCHA de inicio de sesión (Cloudflare Turnstile). Si el script no carga, el acceso sigue funcionando mientras el CAPTCHA no esté exigido en Supabase. */
+const TURNSTILE_SITEKEY = '0x4AAAAAAGcxpGK9QnfxnbKj';
+let tsWidgetId = null, tsToken = '';
+function tsInit(){
+  if(!window.turnstile || tsWidgetId!==null) return;
+  try{
+    tsWidgetId = window.turnstile.render('#cfTurnstile', {
+      sitekey: TURNSTILE_SITEKEY,
+      callback: (t)=>{ tsToken = t; },
+      'expired-callback': ()=>{ tsToken = ''; },
+      'error-callback': ()=>{ tsToken = ''; }
+    });
+  }catch(e){ console.warn('Turnstile no se pudo iniciar:', e && e.message); }
+}
+function tsReset(){
+  tsToken = '';
+  try{ if(window.turnstile && tsWidgetId!==null) window.turnstile.reset(tsWidgetId); }catch(e){}
+}
+(function tsLoad(){
+  try{
+    const sc = document.createElement('script');
+    sc.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
+    sc.async = true; sc.defer = true;
+    sc.onload = tsInit;
+    sc.onerror = ()=>{ console.warn('No se pudo cargar el CAPTCHA (Turnstile).'); };
+    document.head.appendChild(sc);
+  }catch(e){}
+})();
 document.getElementById('authSubmit').addEventListener('click', async ()=>{
   const email = document.getElementById('authEmail').value.trim();
   const password = document.getElementById('authPassword').value;
@@ -1025,8 +1054,12 @@ document.getElementById('authSubmit').addEventListener('click', async ()=>{
     let mins = 0;
     try{ const r0 = await sb.rpc('login_bloqueado', {p_email:email}); mins = Number(r0 && r0.data) || 0; }catch(_){}
     if(mins>0){ msg.innerHTML = bloqueoMsg(mins); return; }
-    const {error} = await sb.auth.signInWithPassword({email, password});
+    const {error} = await sb.auth.signInWithPassword({email, password, options: tsToken ? {captchaToken: tsToken} : undefined});
     if(error){
+      if(/captcha/i.test(String(error.message||''))){
+        msg.innerHTML = '<div class="auth-error">No se pudo verificar que eres una persona. Espera a que termine la verificación (casilla de arriba) e inténtalo de nuevo.</div>';
+        return;
+      }
       let m2 = 0;
       try{ const r2 = await sb.rpc('registrar_intento_fallido', {p_email:email}); m2 = Number(r2 && r2.data) || 0; }catch(_){}
       if(m2>0){ msg.innerHTML = bloqueoMsg(m2); return; }
@@ -1036,6 +1069,7 @@ document.getElementById('authSubmit').addEventListener('click', async ()=>{
     msg.innerHTML = '<div class="auth-error">'+esc(e.message||'No se pudo completar la solicitud.')+'</div>';
   }finally{
     btn.disabled=false; btn.textContent = 'Entrar';
+    tsReset();
   }
 });
 document.getElementById('btnLogout').addEventListener('click', async ()=>{ await sb.auth.signOut(); });
